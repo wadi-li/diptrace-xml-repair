@@ -98,6 +98,10 @@ function Get-DTProcs {
 }
 
 # ---------- файлы ----------
+function Bytes-Hash([byte[]]$bytes) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') } finally { $sha.Dispose() }
+}
 function Ext($p) { [IO.Path]::GetExtension($p).ToLowerInvariant() }
 function IsCloud($fi) { (([int64]$fi.Attributes) -band 0x441000) -ne 0 }
 function List-Libs($dirs, $recurse) {
@@ -208,7 +212,7 @@ function Read-Request($client) {
   $body = New-Object IO.MemoryStream
   $len = 0; if ($hd['Content-Length']) { $len = [int64]$hd['Content-Length'] }
   if ($len -gt 200MB) { return $null }
-  if ($len -gt 0) { $buf = New-Object byte[] 65536; $left = $len; while ($left -gt 0) { $r = $ns.Read($buf, 0, [int][Math]::Min($buf.Length, $left)); if ($r -le 0) { break }; $body.Write($buf, 0, $r); $left -= $r }; $body.Position = 0 }
+  if ($len -gt 0) { $buf = New-Object byte[] 65536; $left = $len; while ($left -gt 0) { $r = $ns.Read($buf, 0, [int][Math]::Min($buf.Length, $left)); if ($r -le 0) { return $null }; $body.Write($buf, 0, $r); $left -= $r }; $body.Position = 0 }
   [pscustomobject]@{ Request = [pscustomobject]@{ HttpMethod = $rl[0]; RawUrl = $rl[1]; Headers = $hd; InputStream = $body }; Stream = $ns; RespHeaders = @{}; Sent = $false }
 }
 function SendJ($ctx, [int]$code, [string]$json) { Send $ctx $code 'application/json; charset=utf-8' ([Text.Encoding]::UTF8.GetBytes($json)) }
@@ -261,7 +265,9 @@ function Handle($ctx) {
       if (-not (TP $p -PathType Leaf)) { Err $ctx 404 ('Файл не найден: ' + $p); return }
       $fi = Get-Item -LiteralPath $p
       $ctx.RespHeaders['X-DTR-Mtime'] = $fi.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss')
-      Send $ctx 200 'application/octet-stream' ([IO.File]::ReadAllBytes($fi.FullName))
+      $data = [IO.File]::ReadAllBytes($fi.FullName)
+      $ctx.RespHeaders['X-DTR-Hash'] = Bytes-Hash $data
+      Send $ctx 200 'application/octet-stream' $data
     }
     '/api/write' {
       $p = [string]$q['path']; $mode = [string]$q['mode']; if (-not $mode) { $mode = 'new' }
@@ -270,15 +276,36 @@ function Handle($ctx) {
       $bytes = BodyBytes $ctx
       $parent = [IO.Path]::GetDirectoryName($p)
       if (-not (TP $parent)) { if ($q['mkdir'] -eq '1') { [void](New-Item -ItemType Directory -Path $parent -Force) } else { Err $ctx 400 ('Нет папки: ' + $parent); return } }
+      if ($mode -notin @('new', 'copy', 'replace')) { Err $ctx 400 'Неизвестный режим записи'; return }
+      if ($mode -eq 'new' -and (TP $p)) { Err $ctx 409 'Файл уже существует'; return }
+      $stem = [IO.Path]::GetFileNameWithoutExtension($p)
+      $ext = [IO.Path]::GetExtension($p)
       $backup = $null
-      if (TP $p) {
-        if ($mode -eq 'new') { SendJ $ctx 409 ('{"exists":true,"path":' + (J $p) + '}'); return }
+      $tmp = [IO.Path]::Combine($parent, [IO.Path]::GetRandomFileName())
+      $stream = [IO.File]::Open($tmp, 'CreateNew', 'Write', 'None')
+      try {
+        try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
         if ($mode -eq 'replace') {
-          $b = [IO.Path]::Combine($parent, [IO.Path]::GetFileNameWithoutExtension($p) + '.bak-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + [IO.Path]::GetExtension($p))
-          Copy-Item -LiteralPath $p -Destination $b; $backup = $b
+          if (-not (TP $p -PathType Leaf)) { Err $ctx 409 'Исходный файл отсутствует'; return }
+          $original = [IO.File]::Open($p, 'Open', 'Read', 'Read, Delete')
+          try {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $hash = [BitConverter]::ToString($sha.ComputeHash($original)).Replace('-', '') } finally { $sha.Dispose() }
+            if ($hash -ne $q['hash']) { Err $ctx 409 'Исходный файл изменился. Откройте его заново и проверьте исправления.'; return }
+            $backup = [IO.Path]::Combine($parent, $stem + '.bak-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N') + $ext)
+            [IO.File]::Replace($tmp, $p, $backup)
+          } finally { $original.Dispose() }
+        } else {
+          if ($mode -eq 'copy') {
+            $n = 1
+            while ([IO.File]::Exists($p)) { $n++; $p = [IO.Path]::Combine($parent, "$stem ($n)$ext") }
+          }
+          [IO.File]::Move($tmp, $p)
         }
-      }
-      [IO.File]::WriteAllBytes($p, $bytes)
+        if ((Bytes-Hash ([IO.File]::ReadAllBytes($p))) -ne (Bytes-Hash $bytes)) {
+          throw "Проверка записанного файла не пройдена: $p. Резервная копия: $backup"
+        }
+      } finally { [IO.File]::Delete($tmp) }
       SendJ $ctx 200 (JV ([ordered]@{ path = $p; backup = $backup; size = $bytes.Length; procs = @(Get-DTProcs) }))
     }
     '/api/models' {
@@ -317,7 +344,7 @@ function Handle($ctx) {
 # ---------- запуск ----------
 $L = $null; $port = 0
 $p0 = 8765; if ($env:DTR_PORT) { $p0 = [int]$env:DTR_PORT }
-foreach ($p in $p0..($p0 + 3)) { if (Ping-Port $p) { Write-Host "Сервер уже запущен: http://127.0.0.1:$p/"; if ($isWin -and -not $noBrowser) { Start-Process "http://127.0.0.1:$p/" }; exit 0 } }
+foreach ($p in $p0..($p0 + 15)) { if (Ping-Port $p) { Write-Host "Сервер уже запущен: http://127.0.0.1:$p/"; if ($isWin -and -not $noBrowser) { Start-Process "http://127.0.0.1:$p/" }; exit 0 } }
 foreach ($p in $p0..($p0 + 15)) {
   try { $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $p); $l.ExclusiveAddressUse = $true; $l.Start(); $L = $l; $port = $p; break } catch { }
 }

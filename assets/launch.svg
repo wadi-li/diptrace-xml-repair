@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="264" height="64" viewBox="0 0 264 64" role="img" aria-labelledby="title">
+  <title id="title">ЗАПУСТИТЬ</title>
+  <rect x="1" y="1" width="262" height="62" rx="12" fill="#225d51" stroke="#438979" stroke-width="2"/>
+  <path d="M37 20v24l19-12z" fill="#fff"/>
+  <text x="72" y="40" fill="#fff" font-family="Arial, sans-serif" font-weight="700" font-size="24">ЗАПУСТИТЬ</text>
+</svg>

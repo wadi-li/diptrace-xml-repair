@@ -10,6 +10,7 @@ window.DTR_START = function () {
     var init = { method: body === undefined ? 'GET' : 'POST', headers: { 'X-DTR-Token': SRV.token } };
     if (body !== undefined) { if (body instanceof Blob) init.body = body; else { init.body = JSON.stringify(body); init.headers['Content-Type'] = 'application/json'; } }
     return fetch(path, init).then(function (r) {
+      if (opt.onHash && r.ok) opt.onHash(r.headers.get('X-DTR-Hash'));
       if (opt.bin) return r.ok ? r.arrayBuffer() : r.json().then(function (j) { throw new Error(j.error || ('HTTP ' + r.status)); });
       return r.json().then(function (j) { if (!r.ok && !opt.allow) throw new Error(j.error || ('HTTP ' + r.status)); j.__status = r.status; return j; });
     });
@@ -36,13 +37,13 @@ window.DTR_START = function () {
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
   function split(name) { var m = /^(.*?)(\.[^.]+)?$/.exec(name); return { base: m[1], ext: (m[2] || '.libxml') }; }
-  function ser(doc) { var s = DX.serialize(doc); return s.charCodeAt(0) === 0xFEFF ? s : '\uFEFF' + s; }
+  function ser(doc) { var s = DX.serialize(doc, { nl: '\r\n' }); return s.charCodeAt(0) === 0xFEFF ? s : '\uFEFF' + s; }
   function dirOf(p) { return String(p).replace(/[\\\/][^\\\/]*$/, ''); }
   // Вывод: в режиме сервера — запись на диск рядом с исходником, иначе скачивание.
   function emit(f, fname, text, kind) {
     if (SRV && f && f.path) {
       var sep = f.path.indexOf('\\') >= 0 ? '\\' : '/', target = kind === 'replace' ? f.path : dirOf(f.path) + (kind === 'test' ? sep + 'dtr-test' : '') + sep + fname;
-      return api('/api/write?path=' + encodeURIComponent(target) + '&mode=' + (kind === 'replace' ? 'replace' : 'overwrite') + '&mkdir=1', new Blob([text]))
+      return api('/api/write?path=' + encodeURIComponent(target) + '&mode=' + (kind === 'replace' ? 'replace&hash=' + encodeURIComponent(f.hash || '') : 'copy') + '&mkdir=1', new Blob([text]))
         .then(function (r) {
           toast('Записано: <code>' + esc(r.path) + '</code>' + (r.backup ? '<br>Резервная копия: <code>' + esc(r.backup) + '</code>' : '') + (r.procs && r.procs.length ? '<br><span class="b warn">DipTrace запущен: ' + esc(r.procs.join(', ')) + '</span>' : ''), r.path);
           return r;
@@ -76,7 +77,14 @@ window.DTR_START = function () {
     loadEntries(Array.prototype.map.call(list || [], function (file) { return { name: file.name, get: function () { return file.arrayBuffer(); } }; }));
   }
   function loadPaths(paths) {
-    return loadEntries(paths.map(function (p) { return { name: p.replace(/^.*[\\\/]/, ''), path: p, get: function () { return api('/api/read?path=' + encodeURIComponent(p), undefined, { bin: true }); } }; }));
+    return loadEntries(paths.map(function (p) {
+      var entry = { name: p.replace(/^.*[\\\/]/, ''), path: p, get: function () {
+        return api('/api/read?path=' + encodeURIComponent(p), undefined, {
+          bin: true, onHash: function (hash) { entry.hash = hash; }
+        });
+      } };
+      return entry;
+    }));
   }
   function key(f) { return (f.path || f.name).toLowerCase(); }
   function loadEntries(arr, quiet) {
@@ -86,13 +94,14 @@ window.DTR_START = function () {
     arr.forEach(function (en) {
       p = p.then(function () { k++; drop.textContent = 'Чтение ' + k + ' из ' + arr.length + ': ' + en.name + '…'; return en.get(); }).then(function (buf) {
         var r = decode(buf);
-        var f = { name: en.name, path: en.path || null, size: r.size, enc: r.enc };
+        var f = { name: en.name, path: en.path || null, size: r.size, enc: r.enc, hash: en.hash };
         var t0 = performance.now();
         try { f.doc = DX.parse(r.txt); } catch (e) { f.err = 'Не удалось разобрать: ' + e.message; }
+        if (f.doc && !f.doc.root) { f.err = 'Корневой элемент XML отсутствует. Проверьте содержимое файла.'; delete f.doc; }
         if (f.doc) {
           try {
-            var out = ser(f.doc), srcB = r.txt.charCodeAt(0) === 0xFEFF ? r.txt : '\uFEFF' + r.txt;
-            f.rt = out === srcB;
+            var out = ser(f.doc), srcB = r.txt;
+            f.rt = r.enc === 'UTF-8' && out === srcB && new TextEncoder().encode(out).length === r.size;
             if (!f.rt) { var i = 0, n = Math.min(out.length, srcB.length); while (i < n && out[i] === srcB[i]) i++; f.rtAt = srcB.slice(0, i).split('\n').length; }
           } catch (e) { f.rt = false; }
           f.stats = DC.stats(f.doc);
@@ -103,12 +112,11 @@ window.DTR_START = function () {
         var ix = files.findIndex(function (x) { return key(x) === key(f); });
         if (ix >= 0) files[ix] = f; else files.push(f);
         cur = f;
-      }).catch(function (e) { var f = { name: en.name, path: en.path || null, err: String(e.message || e) }; var ix = files.findIndex(function (x) { return key(x) === key(f); }); if (ix >= 0) files[ix] = f; else files.push(f); });
+      }).catch(function (e) { var f = { name: en.name, path: en.path || null, err: String(e.message || e) }; var ix = files.findIndex(function (x) { return key(x) === key(f); }); if (ix >= 0) files[ix] = f; else files.push(f); cur = f; });
     });
     return p.then(function () {
-      drop.innerHTML = 'Перетащите сюда .libxml / .elixml (можно несколько) или нажмите для выбора';
-      drop.appendChild(fin);
-      renderFiles(); if (cur && !cur.err) select(cur); if (SRV) renderLibs();
+      drop.textContent = 'Выбрать файлы или перетащить сюда';
+      renderFiles(); select(cur); if (SRV) renderLibs();
     });
   }
   function counts(iss) { var c = { error: 0, warn: 0, info: 0 }; (iss || []).forEach(function (q) { var s = (DC.CODES[q.code] || ['info'])[0]; c[s]++; }); return c; }
@@ -129,7 +137,11 @@ window.DTR_START = function () {
     cur = f; open = {};
     var show = !!(f && f.doc);
     ['secInfo', 'secDiag', 'secFix', 'secBis'].forEach(function (id) { $(id).classList.toggle('hidden', !show); });
-    if (!show) return;
+    if (!show) { render3d(); return; }
+    if (!f.stats.kind) {
+      $('secFix').classList.add('hidden'); $('secBis').classList.add('hidden');
+      renderInfo(); renderDiag(); render3d(); return;
+    }
     $('fixRes').innerHTML = cur.fixed ? '<p class="small mute">Для этого файла исправленная копия уже создавалась в этом сеансе.</p>' : '';
     $('bisBase').value = cur.fixed ? 'fixed' : 'orig';
     $('bisBase').querySelector('option[value=fixed]').disabled = !cur.fixed;
@@ -152,7 +164,8 @@ window.DTR_START = function () {
       ['Разбор и проверка', f.ms + ' мс']
     ].filter(Boolean).map(function (r) { return '<b>' + r[0] + '</b><span>' + r[1] + '</span>'; }).join('');
     var v;
-    if (c.error) v = '<div class="note warn"><div class="bigstate">Найдены ошибки: ' + c.error + '</div>Наиболее вероятные причины зависания — ошибки структуры и ссылок. Отметьте исправления в разделе 3 и сохраните исправленную копию.</div>';
+    if (!s.kind) v = '<div class="note warn">Тип библиотеки не распознан. Выберите XML, экспортированный из редактора корпусов или компонентов DipTrace.</div>';
+    else if (c.error) v = '<div class="note warn"><div class="bigstate">Найдены ошибки: ' + c.error + '</div>Наиболее вероятные причины зависания — ошибки структуры и ссылок. Отметьте исправления в разделе 3 и сохраните исправленную копию.</div>';
     else if (c.warn) v = '<div class="note"><div class="bigstate">Ошибок нет, предупреждений: ' + c.warn + '</div>Файл формально корректен. Предупреждения — отклонения от спецификации, которые DipTrace обычно терпит, но они могут быть причиной. Если после исправления зависание остаётся — раздел 5.</div>';
     else v = '<div class="note"><div class="bigstate">Формальных ошибок не найдено</div>Причина, вероятно, в конкретном объекте или вне файла. Используйте раздел 5 и справку внизу.</div>';
     v += '<p class="small mute">' + (f.rt ? 'Сохранение без правок даёт побайтно тот же файл — инструмент ничего не теряет при записи.' : 'Сохранение без правок отличается от исходного файла: это ожидаемо, если файл повреждён или записан не DipTrace (отступы, LF, порядок).') + '</p>';
@@ -344,7 +357,7 @@ window.DTR_START = function () {
         html += '<tr class="det"><td colspan="6"><div class="det-in"><table>' + lim.map(function (x) { return '<tr><td class="small" style="width:30%">' + esc(x.obj) + '</td><td class="num small" style="width:70px">' + (x.ln ? 'стр. ' + x.ln : '') + '</td><td class="small">' + esc(x.msg) + '</td></tr>'; }).join('') + (list.length > lim.length ? '<tr><td colspan="3" class="mute small">… ещё ' + (list.length - lim.length) + ' (полный список — в отчёте CSV)</td></tr>' : '') + '</table></div></td></tr>';
       }
     });
-    $('diagT').innerHTML = html;
+    $('diagT').innerHTML = html || '<tr><td colspan="6" class="mute">По выбранным фильтрам ничего не найдено.</td></tr>';
     Array.prototype.forEach.call($('diagT').querySelectorAll('tr.grp'), function (tr) {
       tr.onclick = function (e) { if (e.target.tagName === 'INPUT') return; open[tr.dataset.g] = !open[tr.dataset.g]; renderDiag(); };
     });
@@ -375,11 +388,12 @@ window.DTR_START = function () {
     if ($('keepName').checked) { if (name0 != null) DX.setA(d.root, 'Name', name0); if (uid0 != null) DX.setA(d.root, 'UID32', uid0); }
     var out = ser(d), d2 = DX.parse(out), left = DC.check(d2, modelOpt()), c = counts(left);
     var autoN = f.iss.filter(function (x) { return (DC.CODES[x.code] || [])[1] === 'auto'; });
-    f.log = autoN.map(function (x) { return { pass: 0, code: x.code, obj: x.obj, ln: x.ln, msg: x.msg }; }).concat(log);
-    f.fixed = d2;
-    return { doc: d2, c: c };
+    var entries = autoN.map(function (x) { return { pass: 0, code: x.code, obj: x.obj, ln: x.ln, msg: x.msg }; }).concat(log);
+    return { doc: d2, c: c, log: entries };
   }
   function fixReport(f, R, where) {
+    f.fixed = R.doc; f.log = R.log;
+    if (cur !== f) return;
     var by = {}; f.log.forEach(function (x) { by[x.code] = (by[x.code] || 0) + 1; });
     $('fixRes').innerHTML = '<p>' + where + ' Исправлений: ' + f.log.length + '. ' +
       Object.keys(by).map(function (k) { return '<span class="pill"><span class="mono">' + k + '</span> ' + by[k] + '</span>'; }).join('') + '</p>' +
@@ -396,11 +410,16 @@ window.DTR_START = function () {
     var f = cur; if (!SRV || !f.path) return;
     api('/api/procs').then(function (pr) {
       var warn = pr.procs && pr.procs.length ? '\n\nВнимание: запущен DipTrace (' + pr.procs.join(', ') + '). Закройте в нём эту библиотеку, иначе он может перезаписать файл.' : '';
-      if (!confirm('Заменить исходный файл исправленным?\n\n' + f.path + '\n\nПеред записью будет создана резервная копия <имя>.bak-ГГГГММДД-ччммсс рядом с ним.' + warn)) return;
       var R = buildFixed(f);
+      if (!confirm('Заменить исходный файл исправленным?\n\n' + f.path + '\nИсправлений: ' + R.log.length + '. После проверки копии: ошибок ' + R.c.error + ', предупреждений ' + R.c.warn + '.\n\nПеред записью будет создана резервная копия <имя>.bak-ГГГГММДД-ччммсс рядом с ним.' + warn)) return;
       return saveDoc(f, R.doc, '', 'replace').then(function (w) {
-        var msg = '<p>Исходный файл заменён: <code>' + esc(w.path) + '</code> (исправлений: ' + f.log.length + '). Резервная копия: <code>' + esc(w.backup || '—') + '</code>. Файл перечитан — результаты проверки выше относятся к новой версии.</p>';
-        return loadPaths([f.path]).then(function () { $('fixRes').innerHTML = msg; });
+        var msg = '<p>Исходный файл заменён: <code>' + esc(w.path) + '</code> (исправлений: ' + R.log.length + '). Резервная копия: <code>' + esc(w.backup || '—') + '</code>. Файл перечитан — результаты проверки выше относятся к новой версии.</p>';
+        return loadPaths([f.path]).then(function () {
+          var saved = loadedBy(f.path);
+          if (!saved || saved.err) { toast('Файл записан. Не удалось повторно прочитать его для проверки.', w.path, true); return; }
+          saved.log = R.log;
+          if (saved === cur) { renderFix(); $('fixRes').innerHTML = msg; }
+        });
       });
     }).catch(function (e) { toast('Ошибка: ' + esc(e.message), null, true); });
   };
@@ -627,7 +646,8 @@ window.DTR_START = function () {
     api('/api/shutdown', {}).then(function () { document.body.innerHTML = '<main><section><h2>Сервер остановлен</h2><p>Эту вкладку можно закрыть. Для нового запуска — DipTrace-XML-Repair.cmd.</p></section></main>'; });
   };
   // ---------- самодостаточный запуск сервера ----------
-  var PORTS = [8765, 8766, 8767, 8768];
+  var PORTS = [];
+  for (var port = 8765; port <= 8780; port++) PORTS.push(port);
   /*CORP-STRIP-BEGIN*/
   function pageSnap() {
     return String(window.DTR_SNAP || '').replace(/window\.DTR_SERVER=\{token:\"[0-9a-f]{32}\",port:\d+,version:\"[^\"]*\"\};/, '/*__DTR_' + 'SERVER__*/')
@@ -666,8 +686,9 @@ window.DTR_START = function () {
   /*CORP-STRIP-END*/
   function ping(p) {
     var c = window.AbortController ? new AbortController() : null, t = setTimeout(function () { if (c) c.abort(); }, 1500);
-    return fetch('http://127.0.0.1:' + p + '/api/ping', { mode: 'no-cors', cache: 'no-store', signal: c ? c.signal : undefined })
-      .then(function () { clearTimeout(t); return p; }, function () { clearTimeout(t); return null; });
+    return fetch('http://127.0.0.1:' + p + '/api/ping', { mode: 'cors', cache: 'no-store', signal: c ? c.signal : undefined })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (info) { clearTimeout(t); return info && info.app === 'dt-xml-repair' && info.port === p ? p : null; }, function () { clearTimeout(t); return null; });
   }
   function findSrv() { return Promise.all(PORTS.map(ping)).then(function (r) { return r.filter(Boolean)[0] || null; }); }
   var pollT = null;
@@ -687,19 +708,23 @@ window.DTR_START = function () {
   }
   function launchInit() {
     $('secLaunch').classList.remove('hidden');
+    var launchPanel = $('secLaunch').querySelector('details');
+    launchPanel.addEventListener('toggle', function () {
+      if (launchPanel.open) findSrv().then(function (p) { if (p) srvUp(p, false); });
+    });
     if (!window.DTR_PS) {
       // Корпоративная сборка: страница не содержит кода сервера и не формирует исполняемые файлы (эвристики антивирусов).
       $('dlSrv').classList.add('hidden'); $('launchHelp').classList.add('hidden'); $('corpHelp').classList.remove('hidden');
       $('runSrv').textContent = 'Открыть запущенный сервер';
       $('launchIntro').textContent = 'Без сервера страница видит только файлы, выбранные вручную. С сервером — подключённые в DipTrace библиотеки, свои папки, папки 3D-моделей, замена исходного файла с резервной копией. Интернет и GitHub не нужны.';
-      findSrv().then(function (p) { if (p) srvUp(p, false); });
+
       $('runSrv').onclick = function () {
         $('launchState').textContent = 'Поиск запущенного сервера…';
         findSrv().then(function (p) { if (p) srvUp(p, true); else { $('launchState').textContent = 'Сервер не запущен — запустите dt-xml-repair-server.ps1 (см. ниже), страница перейдёт на него сама.'; poll(600, true); } });
       };
       return;
     }
-    findSrv().then(function (p) { if (p) srvUp(p, false); });
+
     $('runSrv').onclick = function () {
       $('launchState').textContent = 'Поиск запущенного сервера…';
       findSrv().then(function (p) {

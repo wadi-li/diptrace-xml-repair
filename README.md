@@ -1,10 +1,12 @@
 # Ремонт библиотек DipTrace XML (.libxml / .elixml)
 
-[Открыть онлайн](https://wadi-li.github.io/diptrace-xml-repair/) · [Скачать HTML](diptrace-xml-repair.html) · [Локальный сервер DipTrace-XML-Repair.cmd](DipTrace-XML-Repair.cmd) · [Сценарий индексации 3D-моделей](dt-models3d-index.cmd)
+[![ЗАПУСТИТЬ](assets/launch.svg)](https://wadi-li.github.io/diptrace-xml-repair/)
+
+[Скачать HTML](diptrace-xml-repair.html) · [Локальный сервер DipTrace-XML-Repair.cmd](DipTrace-XML-Repair.cmd) · [Сценарий индексации 3D-моделей](dt-models3d-index.cmd)
 
 Автономный HTML-инструмент: `diptrace-xml-repair.html` (открыть в браузере, интернет не нужен).
 
-- Терпимый разбор повреждённого XML (обрезка, незакрытые теги, NUL, неэкранированные & <), запись в стиле DipTrace (CRLF, BOM, без отступов; без правок — побайтно тот же файл).
+- Терпимый разбор повреждённого XML (обрезка, незакрытые теги, NUL, неэкранированные & <), запись в стиле DipTrace (CRLF, BOM, без отступов; при открытии проверяется побайтное совпадение).
 - Проверки по спецификациям DipTrace: https://diptrace.com/support/tutorials/xml_specs_PattEdit_html/ , https://diptrace.com/support/tutorials/xml_specs_CompEdit_html/
 - Исправление отмеченного → `<имя>.fixed.<ext>` + журнал CSV (`;`, UTF-8 BOM).
 - Поиск причины зависания делением пополам (части A/B с новым Name/UID32), варианты «без 3D/полей/категорий/RecoveryCode/…».
@@ -20,7 +22,7 @@
 
 - Подключено в DipTrace: чтение `C:\ProgramData\DipTrace\Data_Unicode\libgroups.dat` и `libgroups_var.dat` (переменные `%mylibs%`, `%my3dmodels%`, подключённые библиотеки), открытие всех подключённых XML одной кнопкой. Сброс групп библиотек (известное средство при зависании, [форум DipTrace](https://diptrace.com/forum/viewtopic.php?t=16780)) — переименованием в `*.dtr-bak-<время>` при закрытом DipTrace, с восстановлением.
 - Мои папки с библиотеками: системный диалог выбора папки или путь вручную, поиск `.libxml/.elixml` с подпапками, статус каждой базы, «Проверить все», сводный отчёт CSV.
-- Запись результатов рядом с исходником: `<имя>.fixed.<ext>`, отчёты CSV, части поиска зависания — в подпапку `dtr-test`. Кнопка «Исправить и заменить исходный» делает резервную копию `<имя>.bak-ГГГГММДД-ччммсс.<ext>` и предупреждает, если DipTrace запущен.
+- Запись результатов рядом с исходником: `<имя>.fixed.<ext>`, отчёты CSV, при совпадении имён новая копия получает номер (2), (3) и далее. Части поиска зависания — в подпапку `dtr-test`. Кнопка «Исправить и заменить исходный» делает резервную копию `<имя>.bak-ГГГГММДД-ччммсс-<id>.<ext>` и предупреждает, если DipTrace запущен.
 - 3D-модели проверяются автоматически по папкам из `%my3dmodels%` и `<DipTrace>\models3d`, сценарий индексации не нужен.
 
 Настройки сервера: `%APPDATA%\dt-xml-repair\config.json`. Ответы передаются с `Transfer-Encoding: chunked`: фильтры трафика вроде AdGuard встраивают скрипт в HTML даже на 127.0.0.1 и без этого обрезают страницу.
@@ -44,9 +46,9 @@
 
 **Поддержать через Т-Банк**
 
-<a href=".github/donate-qr.png"><img src=".github/donate-qr.png" alt="QR-код для поддержки разработки через Т-Банк" width="220"></a>
+<a href="assets/donate-qr.png?raw=true"><img src="assets/donate-qr.png" alt="QR-код для поддержки разработки через Т-Банк" width="300"></a>
 
-Отсканируйте этот QR-код в вашем банковском приложении. [Открыть QR-код](.github/donate-qr.png).
+Отсканируйте этот QR-код в вашем банковском приложении. [Открыть QR-код в полном размере](assets/donate-qr.png?raw=true).
 
 100 ₽ · 300 ₽ · 500 ₽ · 1000 ₽ · Любая сумма
 

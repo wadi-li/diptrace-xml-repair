@@ -46,9 +46,9 @@
 
 **Поддержать через Т-Банк**
 
-<a href="assets/donate-qr.png?raw=true"><img src="assets/donate-qr.png" alt="QR-код для поддержки разработки через Т-Банк" width="300"></a>
+<a href="assets/donate-qr.png"><img src="assets/donate-qr.png" alt="QR-код для поддержки разработки через Т-Банк" width="220"></a>
 
-Отсканируйте этот QR-код в вашем банковском приложении. [Открыть QR-код в полном размере](assets/donate-qr.png?raw=true).
+Отсканируйте этот QR-код в вашем банковском приложении. [Открыть QR-код](assets/donate-qr.png).
 
 100 ₽ · 300 ₽ · 500 ₽ · 1000 ₽ · Любая сумма
 
